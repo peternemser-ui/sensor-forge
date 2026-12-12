@@ -121,6 +121,16 @@ export const SENSORS: Sensor[] = [
     drivers: { python: 'ads1115 channel read', arduino: 'analogRead template' },
   },
   {
+    id: 'tca9548a',
+    name: 'TCA9548A I2C multiplexer',
+    measures: ['i2c fan-out'],
+    iface: 'i2c',
+    supply: [3.3, 5],
+    currentmA: 1,
+    i2cAddresses: [0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x77],
+    drivers: { python: 'adafruit-circuitpython-tca9548a', arduino: 'TCA9548A' },
+  },
+  {
     id: 'ads1115',
     name: 'ADS1115 16-bit ADC (I2C)',
     measures: ['analog conversion'],

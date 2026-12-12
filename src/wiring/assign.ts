@@ -1,10 +1,12 @@
 import type { Board, PinAssignment, Sensor, WiringPlan } from '../types.js';
 import { sensorById } from '../catalog/sensors.js';
+import { isFailure, solveI2c, type I2cDevice } from './solver.js';
 
-/** Deterministic pin allocation. Buses are shared, address conflicts resolved
- * from each sensor's alternative-address list, analog sensors on ADC-less
- * boards get an ADS1115 added automatically. Problems the solver cannot fix
- * become errors; judgment calls become warnings. */
+/** Node-level wiring planner. I2C placement is delegated to the backtracking
+ * constraint solver (shared buses, alternate addresses, TCA9548A mux trees);
+ * the rest — one-wire sharing, UART capacity, SPI chip-selects, digital and
+ * analog pins, supply rails, power budget — is validated here. Problems the
+ * planner cannot fix become errors; judgment calls become warnings. */
 export function planWiring(board: Board, sensorIds: string[]): WiringPlan {
   const sensors = sensorIds.map(sensorById);
   const assignments: PinAssignment[] = [];
@@ -23,17 +25,14 @@ export function planWiring(board: Board, sensorIds: string[]): WiringPlan {
     assignments.push({ sensorId, role, boardPin: pin });
   };
 
-  // --- analog sensors: direct pins, or an auto-added ADS1115 over I2C
+  // --- analog sensors: direct pins, or auto-added ADS1115 channels
   const analogSensors = sensors.filter((s) => s.iface === 'gpio-analog');
   let adsChannels = 0;
   for (const s of analogSensors) {
     if (freeAnalog.length > 0) {
       assignments.push({ sensorId: s.id, role: 'AOUT', boardPin: freeAnalog.shift()! });
     } else {
-      if (adsChannels % 4 === 0) {
-        autoAdded.push('ads1115');
-        if (adsChannels > 0) warnings.push('second ADS1115 added at address 0x49');
-      }
+      if (adsChannels % 4 === 0) autoAdded.push('ads1115');
       assignments.push({
         sensorId: s.id,
         role: 'AOUT',
@@ -43,37 +42,55 @@ export function planWiring(board: Board, sensorIds: string[]): WiringPlan {
     }
   }
 
-  // --- I2C: shared bus, address bookkeeping
-  const i2cSensors = [...sensors.filter((s) => s.iface === 'i2c')];
-  for (let i = 0; i < autoAdded.length; i++) i2cSensors.push(sensorById('ads1115'));
-  if (i2cSensors.length > 0 && board.i2cBus.length === 0) {
+  // --- I2C: hand the whole placement problem to the solver
+  const i2cSensors = sensors.filter((s) => s.iface === 'i2c');
+  const devices: I2cDevice[] = [];
+  const counts = new Map<string, number>();
+  const devKey = (id: string): string => {
+    const n = (counts.get(id) ?? 0) + 1;
+    counts.set(id, n);
+    return `${id}#${n}`;
+  };
+  for (const s of i2cSensors) devices.push({ key: devKey(s.id), sensorId: s.id, domain: s.i2cAddresses ?? [] });
+  for (const auto of autoAdded) {
+    const s = sensorById(auto);
+    devices.push({ key: devKey(s.id), sensorId: s.id, domain: s.i2cAddresses ?? [] });
+  }
+
+  if (devices.length > 0 && board.i2cBus.length === 0) {
     errors.push('board has no I2C bus');
-  } else {
-    const used = new Set<number>();
-    for (const s of i2cSensors) {
-      const addr = (s.i2cAddresses ?? []).find((a) => !used.has(a));
-      if (addr === undefined && (s.i2cAddresses ?? []).length > 0) {
-        errors.push(`${s.id}: all I2C addresses (${s.i2cAddresses!.map(hex).join(', ')}) already in use`);
-        continue;
+  } else if (devices.length > 0) {
+    const sol = solveI2c(devices);
+    if (isFailure(sol)) {
+      errors.push(sol.reason);
+    } else {
+      for (const addr of sol.muxAddrs) autoAdded.push('tca9548a');
+      if (sol.muxAddrs.length > 0) {
+        warnings.push(
+          `I2C address space needed ${sol.muxAddrs.length} TCA9548A multiplexer(s) at ` +
+            sol.muxAddrs.map(hex).join(', '),
+        );
       }
-      if (addr !== undefined) {
-        used.add(addr);
-        if (addr !== s.i2cAddresses![0]) {
-          warnings.push(`${s.id}: default address taken — strap it to ${hex(addr)}`);
+      for (const p of sol.placements) {
+        const seg = p.mux ? `MUX${p.mux.index + 1} ch${p.mux.channel}` : 'root bus';
+        for (const pin of board.i2cBus) {
+          assignments.push({
+            sensorId: p.sensorId,
+            role: pin.includes('SDA') ? 'SDA' : 'SCL',
+            boardPin: p.mux ? `${seg} (via ${pin})` : pin,
+          });
         }
-      }
-      for (const pin of board.i2cBus) {
-        assignments.push({ sensorId: s.id, role: pin.includes('SDA') ? 'SDA' : 'SCL', boardPin: pin });
-      }
-      if (addr !== undefined) {
-        assignments.push({ sensorId: s.id, role: 'ADDR', boardPin: hex(addr) });
+        assignments.push({ sensorId: p.sensorId, role: 'ADDR', boardPin: `${hex(p.addr)} @ ${seg}` });
+        const preferred = devices.find((d) => d.key === p.key)?.domain[0];
+        if (preferred !== undefined && p.addr !== preferred) {
+          warnings.push(`${p.key}: default address taken — strap it to ${hex(p.addr)}`);
+        }
       }
     }
   }
 
   // --- one-wire: one shared data pin for every probe
-  const onewire = sensors.filter((s) => s.iface === 'onewire');
-  for (const s of onewire) {
+  for (const s of sensors.filter((x) => x.iface === 'onewire')) {
     assignments.push({ sensorId: s.id, role: 'DATA', boardPin: board.onewirePin });
   }
 
@@ -90,8 +107,7 @@ export function planWiring(board: Board, sensorIds: string[]): WiringPlan {
   });
 
   // --- SPI: bus + one CS each
-  const spi = sensors.filter((s) => s.iface === 'spi');
-  for (const s of spi) {
+  for (const s of sensors.filter((x) => x.iface === 'spi')) {
     if (board.spiBus.length === 0) {
       errors.push(`${s.id}: board has no SPI bus`);
       continue;
@@ -110,14 +126,15 @@ export function planWiring(board: Board, sensorIds: string[]): WiringPlan {
     }
   }
 
-  // --- supply sanity
+  // --- supply and power budget
   for (const s of sensors) {
     if (!s.supply.some((v) => board.rails.includes(v))) {
       errors.push(`${s.id}: needs ${s.supply.join('/')}V, board rails are ${board.rails.join('/')}V`);
     }
   }
   const totalCurrentmA =
-    sensors.reduce((a, s) => a + s.currentmA, 0) + autoAdded.length * sensorById('ads1115').currentmA;
+    sensors.reduce((a, s) => a + s.currentmA, 0) +
+    autoAdded.reduce((a, id) => a + sensorById(id).currentmA, 0);
   if (totalCurrentmA > board.peripheralBudgetmA) {
     warnings.push(
       `sensor draw ~${totalCurrentmA} mA exceeds the ~${board.peripheralBudgetmA} mA peripheral budget — power heavy sensors from a separate 5V supply (common ground)`,

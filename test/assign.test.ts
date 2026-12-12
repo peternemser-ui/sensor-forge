@@ -6,14 +6,15 @@ describe('planWiring', () => {
   it('shares the I2C bus and resolves address conflicts via alternates', () => {
     const plan = planWiring(boardById('rpi4b'), ['bme280', 'bme280']);
     expect(plan.errors).toEqual([]);
-    const addrs = plan.assignments.filter((a) => a.role === 'ADDR').map((a) => a.boardPin);
-    expect(addrs).toEqual(['0x76', '0x77']);
+    const addrs = plan.assignments.filter((a) => a.role === 'ADDR').map((a) => a.boardPin.split(' ')[0]);
+    expect(addrs.sort()).toEqual(['0x76', '0x77']);
     expect(plan.warnings.some((w) => w.includes('strap'))).toBe(true);
   });
 
-  it('errors when all I2C addresses are taken', () => {
+  it('a third bme280 is rescued by an auto-added multiplexer', () => {
     const plan = planWiring(boardById('rpi4b'), ['bme280', 'bme280', 'bme280']);
-    expect(plan.errors.some((e) => e.includes('already in use'))).toBe(true);
+    expect(plan.errors).toEqual([]);
+    expect(plan.autoAdded).toContain('tca9548a');
   });
 
   it('auto-adds an ADS1115 for analog sensors on a Pi', () => {

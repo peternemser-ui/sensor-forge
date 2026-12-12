@@ -18,10 +18,23 @@ and diff cleanly in git.
   (goal → environment → measurements → nodes → network → review), each
   validating the spec and pointing at what is missing; sensor and board
   suggestions driven by the catalog, not guesswork.
-- **Pin-assignment solver** (`src/wiring/assign.ts`) — shared I2C/one-wire/SPI
-  buses, I2C address-conflict resolution via alternate addresses, UART
-  capacity checks, automatic ADS1115 insertion for analog sensors on
-  ADC-less boards, voltage-level and power-budget warnings.
+- **Constraint solver — the core** (`src/wiring/solver.ts`) — I2C address
+  placement is a real constraint-satisfaction problem: every device needs a
+  unique address per bus segment, devices offer limited alternates, and
+  TCA9548A multiplexers add segments while consuming root addresses that can
+  collide with sensor alternates. The solver searches placements by
+  deterministic backtracking (most-constrained-first, bounded at 200k nodes)
+  and either returns a valid placement or proves the design infeasible with a
+  reason. Scale target: 32+ I2C devices across an auto-built mux tree solve
+  in milliseconds. An independent invariant verifier (`verifySolution`)
+  checks any placement — solver output or hand-written — and the test suite
+  runs it against a corpus of known-valid and known-infeasible designs
+  (`test/solver.test.ts`), including the mux-range collision case that
+  defeats first-fit allocation.
+- **Node planner** (`src/wiring/assign.ts`) — wraps the solver with the rest
+  of the electrical rules: shared one-wire buses, UART capacity, SPI
+  chip-selects, automatic ADS1115 insertion for analog sensors on ADC-less
+  boards, supply-rail checks, voltage-level and power-budget warnings.
 - **Generators** — consolidated BOM (`bom.md`), wiring diagram (`wiring.svg`),
   per-node Python collector or Arduino sketch, static-IP/MQTT network plan
   with `mosquitto.conf`, and a per-node build guide in a strict

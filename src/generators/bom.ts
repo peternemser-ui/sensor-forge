@@ -30,7 +30,9 @@ export function buildBom(spec: ProjectSpec, plans: WiringPlan[]): BomLine[] {
     }
   }
   for (const plan of plans) {
-    for (const auto of plan.autoAdded) add(sensorById(auto).name, 1, 'auto-added: board has no ADC');
+    for (const auto of plan.autoAdded) {
+      add(sensorById(auto).name, 1, auto === 'tca9548a' ? 'auto-added: I2C address fan-out' : 'auto-added: board has no ADC');
+    }
   }
   add('Breadboard (half size)', spec.nodes.length, 'prototyping');
   add('Jumper wire set (M-F and M-M)', spec.nodes.length, 'wiring');
