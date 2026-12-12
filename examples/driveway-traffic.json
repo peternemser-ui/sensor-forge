@@ -1,0 +1,14 @@
+{
+  "name": "Driveway Traffic Counter",
+  "useCase": "counting vehicle passes and logging road noise for a neighborhood study",
+  "environment": "outdoor",
+  "nodes": [
+    {
+      "id": "gate",
+      "boardId": "rpi4b",
+      "sensorIds": ["hcsr04", "ky038"],
+      "link": "ethernet"
+    }
+  ],
+  "network": { "transport": "mqtt", "subnet": "192.168.60" }
+}

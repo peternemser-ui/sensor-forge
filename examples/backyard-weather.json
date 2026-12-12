@@ -1,0 +1,20 @@
+{
+  "name": "Backyard Weather",
+  "useCase": "home weather station feeding a science-fair dataset",
+  "environment": "outdoor",
+  "nodes": [
+    {
+      "id": "garden",
+      "boardId": "rpizero2w",
+      "sensorIds": ["bme280", "rain-tipping", "anemometer-pulse", "tsl2561"],
+      "link": "wifi"
+    },
+    {
+      "id": "pond",
+      "boardId": "esp32-devkit",
+      "sensorIds": ["ds18b20", "soil-cap"],
+      "link": "wifi"
+    }
+  ],
+  "network": { "transport": "mqtt", "subnet": "192.168.50" }
+}

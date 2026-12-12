@@ -1,0 +1,18 @@
+{
+  "name": "sensor-forge",
+  "version": "0.1.0",
+  "description": "Deterministic planning studio for small-computer sensor projects: guided design, parts lists, wiring diagrams, generated firmware and network plans.",
+  "license": "MIT",
+  "type": "module",
+  "bin": { "forge": "./bin/forge.js" },
+  "scripts": {
+    "test": "vitest run",
+    "forge": "tsx src/cli.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0",
+    "vitest": "^2.1.0"
+  }
+}
